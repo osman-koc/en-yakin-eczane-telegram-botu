@@ -11,7 +11,7 @@ async function fetchNearestPharmacies(city, district, userLocation) {
     };
 
     try {
-        const response = await fetch(url, { headers });
+        const response = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
         const contentType = response.headers.get('content-type');
         if (!contentType || !contentType.includes('application/json')) {
             throw new Error(`CollectAPI non-JSON response (HTTP ${response.status})`);
@@ -32,7 +32,7 @@ async function fetchNearestPharmacies(city, district, userLocation) {
                 longitude: parseFloat(longitude)
             };
             const distance = geolib.getDistance(userLocation, pharmacyLocation); // metre cinsinden uzaklık
-            const googleMapsUrl = `${process.env.GOOGLE_MAPS_URI}&query=${pharmacy.loc}`;
+            const googleMapsUrl = `${process.env.GOOGLE_MAPS_URI}&query=${encodeURIComponent(pharmacy.loc)}`;
             
             return { ...pharmacy, distance, googleMapsUrl };
         });

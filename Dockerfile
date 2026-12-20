@@ -1,6 +1,6 @@
 # --- deps stage (build only, not shipped) ---
 # hadolint ignore=DL3008,DL3009
-FROM node:20-bookworm-slim AS deps
+FROM node:22-bookworm-slim AS deps
 WORKDIR /usr/src/app
 COPY package*.json ./
 RUN npm ci --omit=dev
@@ -8,7 +8,7 @@ RUN npm ci --omit=dev
 # --- runtime stage ---
 # Final image: distroless contains only Node runtime + glibc, no shell/package manager.
 # CVE warnings from the deps stage above do NOT appear in the deployed image.
-FROM gcr.io/distroless/nodejs20-debian12
+FROM gcr.io/distroless/nodejs22-debian12
 
 ENV NODE_ENV=production
 ENV USE_COLLECT_API=false

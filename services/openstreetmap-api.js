@@ -12,7 +12,8 @@ async function getCityAndDistrictFromLocation(latitude, longitude) {
             const response = await fetch(locationUrl, {
                 headers: {
                     'User-Agent': 'EnYakinHastane/1.0 (info@osmankoc.dev)'
-                }
+                },
+                signal: AbortSignal.timeout(8000)
             });
 
             if (!response.ok) {
@@ -28,7 +29,7 @@ async function getCityAndDistrictFromLocation(latitude, longitude) {
             const locationData = await response.json();
 
             if (!locationData.address) {
-                logger.warn('OpenStreetMap empty address: ' + locationUrl);
+                logger.warn('OpenStreetMap empty address');
                 throw new Error('Konum bilgisi alınamadı.');
             }
 
@@ -52,7 +53,7 @@ async function getCityAndDistrictFromLocation(latitude, longitude) {
             }
 
             if (city === '' || district === '') {
-                logger.warn(`OpenStreetMap empty city/district: lat=${latitude} lon=${longitude}`);
+                logger.warn('OpenStreetMap empty city/district');
             }
 
             return { country_code, city, district };

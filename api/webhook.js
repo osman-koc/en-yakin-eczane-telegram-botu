@@ -6,7 +6,9 @@ import { findPharmaciesFromDb } from '../services/find-pharmacies.js';
 import { isPublicHoliday } from '../services/holiday-api.js';
 import { logger } from '../services/logger.js';
 import queryString from 'query-string';
-import { Bot, session } from 'grammy';
+import { escapeHtml, safeHref } from '../services/telegram-html.js';
+import { createRateLimiter } from '../services/rate-limit.js';
+import { Bot, session, MemorySessionStorage } from 'grammy';
 
 const bot = new Bot(process.env.TELEGRAM_BOT_TOKEN);
 
@@ -18,16 +20,39 @@ function initialSession() {
   };
 }
 
+// Sessions live in memory only; expire them after 30 minutes so memory cannot grow without bound.
+const SESSION_TTL_MS = 30 * 60 * 1000;
+const sessionStorage = new MemorySessionStorage(SESSION_TTL_MS);
+setInterval(() => {
+  for (const key of sessionStorage.readAllKeys()) sessionStorage.read(key);
+}, SESSION_TTL_MS).unref();
+
 bot.use(session({
-  initial: initialSession
+  initial: initialSession,
+  storage: sessionStorage
 }));
+
+// Without this, one failed reply (e.g. a user blocked the bot) stops long polling for everyone.
+bot.catch((err) => {
+  logger.error(`Unhandled bot error: ${err.error?.message ?? err.message}`, err.ctx?.chat?.id);
+});
+
+// Per chat: at most 10 location lookups per 10 minutes (protects Nominatim and paid APIs).
+const locationLimiter = createRateLimiter({ max: 10, windowMs: 10 * 60 * 1000 });
+
+function formatItemLink(item) {
+  const href = safeHref(item.googleMapsUrl);
+  if (href) return `<a href="${href}">Haritada göster</a>`;
+  const fallback = safeHref(`${process.env.GOOGLE_MAPS_URI}&${queryString.stringify({ query: item.address })}`);
+  return fallback ? `<a href="${fallback}">Haritada göster</a>` : '';
+}
 
 // Mesaj handler
 bot.on('message', async (ctx) => {
   try {
     const chatId = ctx.chat.id;
     const messageText = ctx.message.text;
-    const toLowerMessage = messageText?.toLowerCase();
+    const toLowerMessage = messageText?.toLowerCase() ?? '';
     let responseMsg = '';
 
     if (ctx.message.location) {
@@ -39,6 +64,11 @@ bot.on('message', async (ctx) => {
       const isHoliday = isPublicHoliday(messageDate);
       const willGoToDb = isWorkHour && !isWeekend && !isHoliday;
       const useCollectApi = process.env.USE_COLLECT_API === 'true';
+
+      if (!locationLimiter.allow(chatId)) {
+        await ctx.reply('Çok sık istek gönderdiniz. Lütfen biraz bekleyip tekrar deneyin.');
+        return;
+      }
 
       await ctx.reply('Konum bilgisi sorgulanıyor.');
       let locationSuccess = false;
@@ -53,7 +83,7 @@ bot.on('message', async (ctx) => {
           responseMsg = 'Konumunuz Türkiye dışındaki bir ülke olarak tespit edildi. Servisimiz şu an için yalnızca Türkiye içerisindeki eczaneler için hizmet vermektedir. İlginiz için teşekkür ederiz.';
         }
         else if (city && district) {
-          logger.info(`Location request: ${city} / ${district}`, chatId);
+          logger.info('Location request', chatId);
 
           locationSuccess = true;
 
@@ -96,14 +126,7 @@ bot.on('message', async (ctx) => {
             const initialPharmacies = nearestPharmacies.slice(0, 5);
             for (let i = 0; i < initialPharmacies.length; i++) {
               const pharmacy = initialPharmacies[i];
-              var pharmacyItemMsg = `Eczane adı: ${pharmacy.name}\nAdres: ${pharmacy.address}\nTelefon: ${pharmacy.phone}\n`;
-
-              if (pharmacy.googleMapsUrl === undefined || pharmacy.googleMapsUrl === null || pharmacy.googleMapsUrl.length < 10) {
-                const addressQuery = queryString.stringify({ query: pharmacy.address });
-                pharmacy.googleMapsUrl = `${process.env.GOOGLE_MAPS_URI}&${addressQuery}`;
-              }
-
-              pharmacyItemMsg += `<a href="${pharmacy.googleMapsUrl}">Haritada göster</a>`;
+              const pharmacyItemMsg = `Eczane adı: ${escapeHtml(pharmacy.name)}\nAdres: ${escapeHtml(pharmacy.address)}\nTelefon: ${escapeHtml(pharmacy.phone)}\n` + formatItemLink(pharmacy);
               await ctx.reply(pharmacyItemMsg, { parse_mode: 'HTML' });
               if (i < initialPharmacies.length - 1) {
                 await new Promise(resolve => setTimeout(resolve, 500));
@@ -198,14 +221,7 @@ bot.on('callback_query:data', async (ctx) => {
 
     for (let i = 0; i < Math.min(5, remainingPharmacies.length); i++) {
       const pharmacy = remainingPharmacies[i];
-      var pharmacyItemMsg = `Eczane adı: ${pharmacy.name}\nAdres: ${pharmacy.address}\nTelefon: ${pharmacy.phone}\n`;
-
-      if (!pharmacy.googleMapsUrl || pharmacy.googleMapsUrl.length < 10) {
-        const addressQuery = queryString.stringify({ query: pharmacy.address });
-        pharmacy.googleMapsUrl = `${process.env.GOOGLE_MAPS_URI}&${addressQuery}`;
-      }
-
-      pharmacyItemMsg += `<a href="${pharmacy.googleMapsUrl}">Haritada göster</a>`;
+      const pharmacyItemMsg = `Eczane adı: ${escapeHtml(pharmacy.name)}\nAdres: ${escapeHtml(pharmacy.address)}\nTelefon: ${escapeHtml(pharmacy.phone)}\n` + formatItemLink(pharmacy);
       await ctx.reply(pharmacyItemMsg, { parse_mode: 'HTML' });
       if (i < Math.min(5, remainingPharmacies.length) - 1) {
         await new Promise(resolve => setTimeout(resolve, 100));

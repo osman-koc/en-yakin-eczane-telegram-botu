@@ -20,7 +20,8 @@
   },
   "homepage": "https://github.com/osman-koc/en-yakin-eczane-telegram-botu#readme",
   "scripts": {
-    "start": "node bot.js"
+    "start": "node bot.js",
+    "test": "node --test"
   },
   "dependencies": {
     "dotenv": "^17.3.1",
